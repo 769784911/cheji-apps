@@ -4,7 +4,7 @@
 
 | App | 包名 | 作用 |
 |---|---|---|
-| **cheji-music.apk** | com.cheji.music | 连 NAS 上的 **musicgo**（go-music-dl，默认 `http://192.168.9.2:58033`），列出本地曲库、流式播放（`/music/local_music?format=json` + `/music/download?...&stream=1`） |
+| **cheji-music.apk** | com.cheji.music | 默认连 **飞牛音乐** 的曲库（经 NAS 上的 music-proxy `http://192.168.9.2:58035`，实时转 MP3，APE 也能放）；也可在设置里切回 **musicgo**（`http://192.168.9.2:58033`） |
 | **cheji-emby.apk** | com.cheji.emby | 连 Emby（默认 `http://192.168.9.2:8096`），列媒体库 → 选片 → 播放；H264/MP4 直连，其余走 Emby 转码 HLS 720p（`MaxWidth=1280&MaxHeight=720&VideoBitrate=3000000`，`PlaySessionId` 必带） |
 
 下载（Releases → latest）：

@@ -20,6 +20,8 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -39,12 +41,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 车机音乐：从 NAS 上的 musicgo（go-music-dl）本地曲库读歌，直接流式播放。
- * 依赖：musicgo 的 /music/local_music?format=json 和 /music/download?...&stream=1
+ * 车机音乐：两种来源
+ *  - 飞牛音乐（默认，走 NAS 上的 music-proxy 58035，实时转 MP3，APE 也能放）
+ *  - musicgo（go-music-dl 58033 的本地曲库）
  */
 public class MainActivity extends Activity {
 
-    static final String DEFAULT_SERVER = "http://192.168.9.2:58033";
+    static final String DEFAULT_FEINIU = "http://192.168.9.2:58035";
+    static final String DEFAULT_MUSICGO = "http://192.168.9.2:58033";
 
     ListView listView;
     TextView tvNow, tvTime;
@@ -54,6 +58,7 @@ public class MainActivity extends Activity {
     TrackAdapter adapter;
     MediaPlayer mp;
     int current = -1;
+    int offsetSec = 0;          // 飞牛代理模式：本次流从第几秒开始
     SharedPreferences sp;
     Handler handler = new Handler();
     Runnable tick;
@@ -137,21 +142,26 @@ public class MainActivity extends Activity {
         adapter = new TrackAdapter();
         listView.setAdapter(adapter);
         listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            @Override
-            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                play(position);
+            @Override public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                playAt(position, 0);
             }
         });
 
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                if (fromUser && mp != null) {
-                    try { mp.seekTo(progress); } catch (Exception ignored) { }
-                }
+                if (fromUser) tvTime.setText(fmt(progress / 1000));
             }
             @Override public void onStartTrackingTouch(SeekBar sb) { }
-            @Override public void onStopTrackingTouch(SeekBar sb) { }
+            @Override public void onStopTrackingTouch(SeekBar sb) {
+                if (current < 0) return;
+                int sec = sb.getProgress() / 1000;
+                if (isFeiniu()) {
+                    playAt(current, sec);   // 实时转码流不支持 seek，重开流
+                } else if (mp != null) {
+                    try { mp.seekTo(sb.getProgress()); } catch (Exception ignored) { }
+                }
+            }
         });
 
         btnRefresh.setOnClickListener(new View.OnClickListener() {
@@ -162,12 +172,12 @@ public class MainActivity extends Activity {
         });
         btnPrev.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                if (!tracks.isEmpty()) play(current <= 0 ? 0 : current - 1);
+                if (!tracks.isEmpty()) playAt(current <= 0 ? 0 : current - 1, 0);
             }
         });
         btnNext.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                if (!tracks.isEmpty()) play(current + 1 >= tracks.size() ? 0 : current + 1);
+                if (!tracks.isEmpty()) playAt(current + 1 >= tracks.size() ? 0 : current + 1, 0);
             }
         });
         btnPlay.setOnClickListener(new View.OnClickListener() {
@@ -180,8 +190,9 @@ public class MainActivity extends Activity {
                     try {
                         if (mp.isPlaying()) {
                             int pos = mp.getCurrentPosition();
-                            seekBar.setProgress(pos);
-                            tvTime.setText(fmt(pos / 1000));
+                            int total = offsetSec * 1000 + pos;
+                            seekBar.setProgress(total);
+                            tvTime.setText(fmt(total / 1000));
                         }
                     } catch (Exception ignored) { }
                 }
@@ -193,31 +204,57 @@ public class MainActivity extends Activity {
         loadTracks();
     }
 
+    boolean isFeiniu() {
+        return !"musicgo".equals(sp.getString("mode", "feiniu"));
+    }
+
     String baseUrl() {
-        String s = sp.getString("server", DEFAULT_SERVER);
+        String key = isFeiniu() ? "server_feiniu" : "server_musicgo";
+        String def = isFeiniu() ? DEFAULT_FEINIU : DEFAULT_MUSICGO;
+        String s = sp.getString(key, def);
         while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
         return s;
     }
 
     void loadTracks() {
         final String base = baseUrl();
+        final boolean feiniu = isFeiniu();
         new Thread(new Runnable() {
             @Override public void run() {
                 final List<Track> out = new ArrayList<Track>();
                 String err = null;
                 try {
-                    int offset = 0;
-                    int limit = 100;
-                    while (true) {
-                        String s = httpGet(base + "/music/local_music?offset=" + offset + "&limit=" + limit + "&format=json");
-                        JSONObject o = new JSONObject(s);
-                        JSONArray arr = o.optJSONArray("tracks");
+                    if (feiniu) {
+                        String s = httpGet(base + "/tracks");
+                        JSONArray arr = new JSONObject(s).optJSONArray("tracks");
                         if (arr != null) {
-                            for (int i = 0; i < arr.length(); i++) out.add(Track.from(arr.getJSONObject(i)));
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject o = arr.getJSONObject(i);
+                                Track t = new Track();
+                                t.id = o.optString("guid");
+                                t.source = "feiniu";
+                                t.name = o.optString("name", "未知");
+                                t.artist = o.optString("artist", "");
+                                t.album = o.optString("album", "");
+                                t.coverId = o.optString("coverId", "");
+                                t.duration = o.optInt("duration", 0);
+                                out.add(t);
+                            }
                         }
-                        int total = o.optInt("total", out.size());
-                        offset += limit;
-                        if (arr == null || arr.length() < limit || offset >= total) break;
+                    } else {
+                        int offset = 0;
+                        int limit = 100;
+                        while (true) {
+                            String s = httpGet(base + "/music/local_music?offset=" + offset + "&limit=" + limit + "&format=json");
+                            JSONObject o = new JSONObject(s);
+                            JSONArray arr = o.optJSONArray("tracks");
+                            if (arr != null) {
+                                for (int i = 0; i < arr.length(); i++) out.add(Track.from(arr.getJSONObject(i)));
+                            }
+                            int total = o.optInt("total", out.size());
+                            offset += limit;
+                            if (arr == null || arr.length() < limit || offset >= total) break;
+                        }
                     }
                 } catch (Exception e) {
                     err = e.getMessage() != null ? e.getMessage() : e.toString();
@@ -231,7 +268,7 @@ public class MainActivity extends Activity {
                         if (ferr != null) {
                             Toast.makeText(MainActivity.this, "加载失败: " + ferr, Toast.LENGTH_LONG).show();
                         } else if (out.isEmpty()) {
-                            Toast.makeText(MainActivity.this, "曲库为空（musicgo 本地曲库还没有歌）", Toast.LENGTH_LONG).show();
+                            Toast.makeText(MainActivity.this, "曲库为空", Toast.LENGTH_LONG).show();
                         }
                     }
                 });
@@ -239,10 +276,11 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    void play(int idx) {
+    void playAt(int idx, int startSec) {
         if (idx < 0 || idx >= tracks.size()) return;
         Track t = tracks.get(idx);
         current = idx;
+        offsetSec = startSec;
         tvNow.setText(t.name + " - " + t.artist);
         try {
             if (mp != null) { mp.reset(); mp.release(); }
@@ -252,8 +290,12 @@ public class MainActivity extends Activity {
         player.setAudioStreamType(AudioManager.STREAM_MUSIC);
         String url;
         try {
-            url = baseUrl() + "/music/download?id=" + enc(t.id) + "&source=" + enc(t.source)
-                    + "&name=" + enc(t.name) + "&artist=" + enc(t.artist) + "&stream=1";
+            if (isFeiniu()) {
+                url = baseUrl() + "/stream?guid=" + enc(t.id) + "&start=" + startSec;
+            } else {
+                url = baseUrl() + "/music/download?id=" + enc(t.id) + "&source=" + enc(t.source)
+                        + "&name=" + enc(t.name) + "&artist=" + enc(t.artist) + "&stream=1";
+            }
             player.setDataSource(url);
             player.prepareAsync();
         } catch (Exception e) {
@@ -264,12 +306,16 @@ public class MainActivity extends Activity {
             @Override public void onPrepared(MediaPlayer m) {
                 m.start();
                 btnPlay.setText(" 暂停 ");
-                seekBar.setMax(m.getDuration());
+                Track cur = tracks.get(current);
+                if (isFeiniu() && cur.duration > 0) seekBar.setMax(cur.duration * 1000);
+                else seekBar.setMax(m.getDuration() > 0 ? m.getDuration() : 1);
+                seekBar.setProgress(offsetSec * 1000);
             }
         });
         player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
             @Override public void onCompletion(MediaPlayer m) {
-                if (current + 1 < tracks.size()) play(current + 1);
+                offsetSec = 0;
+                if (current + 1 < tracks.size()) playAt(current + 1, 0);
                 else btnPlay.setText(" 播放 ");
             }
         });
@@ -284,7 +330,7 @@ public class MainActivity extends Activity {
 
     void togglePlay() {
         if (mp == null) {
-            if (!tracks.isEmpty()) play(0);
+            if (!tracks.isEmpty()) playAt(0, 0);
             return;
         }
         try {
@@ -294,14 +340,47 @@ public class MainActivity extends Activity {
     }
 
     void showSettings() {
-        final EditText et = new EditText(this);
-        et.setText(baseUrl());
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 8, 24, 8);
+
+        final RadioGroup rg = new RadioGroup(this);
+        rg.setOrientation(RadioGroup.HORIZONTAL);
+        final RadioButton rbFeiniu = new RadioButton(this);
+        rbFeiniu.setText("飞牛音乐");
+        rbFeiniu.setId(1);
+        final RadioButton rbMusicgo = new RadioButton(this);
+        rbMusicgo.setText("musicgo");
+        rbMusicgo.setId(2);
+        rg.addView(rbFeiniu);
+        rg.addView(rbMusicgo);
+        if (isFeiniu()) rbFeiniu.setChecked(true); else rbMusicgo.setChecked(true);
+        box.addView(rg);
+
+        TextView l1 = new TextView(this);
+        l1.setText("飞牛音乐代理地址（music-proxy）");
+        box.addView(l1);
+        final EditText etFeiniu = new EditText(this);
+        etFeiniu.setText(sp.getString("server_feiniu", DEFAULT_FEINIU));
+        box.addView(etFeiniu);
+
+        TextView l2 = new TextView(this);
+        l2.setText("musicgo 地址");
+        box.addView(l2);
+        final EditText etMusicgo = new EditText(this);
+        etMusicgo.setText(sp.getString("server_musicgo", DEFAULT_MUSICGO));
+        box.addView(etMusicgo);
+
         new AlertDialog.Builder(this)
-                .setTitle("musicgo 地址（如 http://192.168.9.2:58033）")
-                .setView(et)
+                .setTitle("音乐设置")
+                .setView(box)
                 .setPositiveButton("保存", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
-                        sp.edit().putString("server", et.getText().toString().trim()).apply();
+                        sp.edit()
+                                .putString("mode", rbMusicgo.isChecked() ? "musicgo" : "feiniu")
+                                .putString("server_feiniu", etFeiniu.getText().toString().trim())
+                                .putString("server_musicgo", etMusicgo.getText().toString().trim())
+                                .apply();
                         loadTracks();
                     }
                 })
@@ -348,7 +427,7 @@ public class MainActivity extends Activity {
     }
 
     static class Track {
-        String id, source, name, artist, album, cover;
+        String id, source, name, artist, album, cover, coverId;
         int duration;
 
         static Track from(JSONObject o) {
@@ -404,7 +483,13 @@ public class MainActivity extends Activity {
             ((TextView) row.findViewWithTag("t1")).setText(t.name);
             ((TextView) row.findViewWithTag("t2")).setText(t.artist + (t.duration > 0 ? " · " + fmt(t.duration) : ""));
             ImageView cover = (ImageView) row.findViewWithTag("cover");
-            if (!TextUtils.isEmpty(t.cover)) ImgLoader.load(baseUrl() + t.cover, cover);
+            String coverUrl = null;
+            if (isFeiniu()) {
+                if (!TextUtils.isEmpty(t.coverId)) coverUrl = baseUrl() + "/cover?coverId=" + enc(t.coverId) + "&size=200";
+            } else if (!TextUtils.isEmpty(t.cover)) {
+                coverUrl = baseUrl() + t.cover;
+            }
+            if (coverUrl != null) ImgLoader.load(coverUrl, cover);
             else cover.setImageDrawable(null);
             return row;
         }
