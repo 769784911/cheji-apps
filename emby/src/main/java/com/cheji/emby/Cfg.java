@@ -21,10 +21,28 @@ final class Cfg {
         return c.getSharedPreferences("cheji_emby", Context.MODE_PRIVATE);
     }
 
-    static String server(Context c) {
-        String s = sp(c).getString("server", DEF_SERVER);
+    /** 地址清洗：去空格/全角符号，缺 http:// 补上，缺端口补 8096，去掉末尾斜杠 */
+    static String normalize(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        s = s.replace("\uff1a", ":").replace("\uff0e", ".").replace("\uff0f", "/").replace(" ", "");
+        if (s.isEmpty()) s = DEF_SERVER;
+        if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://" + s;
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        if (s.endsWith(":")) s = s.substring(0, s.length() - 1);
+        try {
+            java.net.URL u = new java.net.URL(s);
+            if (u.getPort() == -1) {
+                String path = u.getPath() == null ? "" : u.getPath();
+                if (path.endsWith("/")) path = path.substring(0, path.length() - 1);
+                s = u.getProtocol() + "://" + u.getHost() + ":8096" + path;
+            }
+        } catch (Exception ignored) { }
         while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
         return s;
+    }
+
+    static String server(Context c) {
+        return normalize(sp(c).getString("server", DEF_SERVER));
     }
 
     static String user(Context c) { return sp(c).getString("user", ""); }
@@ -43,17 +61,23 @@ final class Cfg {
         String u = user(c), p = pass(c);
         if (u.isEmpty()) throw new Exception("请先在设置里填写账号密码");
         String body = new JSONObject().put("Username", u).put("Pw", p).toString();
-        HttpURLConnection conn = (HttpURLConnection) new URL(srv + "/Users/AuthenticateByName").openConnection();
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(15000);
-        conn.setRequestMethod("POST");
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("X-Emby-Authorization", AUTH_HDR);
-        OutputStream os = conn.getOutputStream();
-        os.write(body.getBytes("UTF-8"));
-        os.close();
-        int code = conn.getResponseCode();
+        HttpURLConnection conn;
+        int code;
+        try {
+            conn = (HttpURLConnection) new URL(srv + "/Users/AuthenticateByName").openConnection();
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(15000);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("X-Emby-Authorization", AUTH_HDR);
+            OutputStream os = conn.getOutputStream();
+            os.write(body.getBytes("UTF-8"));
+            os.close();
+            code = conn.getResponseCode();
+        } catch (java.io.IOException e) {
+            throw new Exception("连不上 " + srv + "（检查地址、端口和WiFi）");
+        }
         InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
         ByteArrayOutputStream bo = new ByteArrayOutputStream();
         if (in != null) {
@@ -94,6 +118,9 @@ final class Cfg {
                 clearToken(c);
                 tok = ensureToken(c);
                 return Net.get(server(c) + pathWithQuery + sep + "api_key=" + tok);
+            }
+            if (e instanceof java.io.IOException) {
+                throw new Exception("连不上 " + server(c) + "（检查地址、端口和WiFi）");
             }
             throw e;
         }

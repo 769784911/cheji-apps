@@ -130,6 +130,8 @@ public class MainActivity extends Activity {
         box.setPadding(24, 8, 24, 8);
         TextView l0 = new TextView(this); l0.setText("Emby 服务器地址"); box.addView(l0);
         final EditText etServer = new EditText(this);
+        etServer.setTextSize(14f);
+        etServer.setSingleLine(true);
         etServer.setText(Cfg.server(this));
         box.addView(etServer);
         TextView l1 = new TextView(this); l1.setText("Emby 用户名"); box.addView(l1);
@@ -141,12 +143,12 @@ public class MainActivity extends Activity {
         etPass.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         etPass.setText(Cfg.pass(this));
         box.addView(etPass);
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("Emby 登录")
                 .setView(box)
                 .setPositiveButton("登录", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
-                        sp.edit().putString("server", etServer.getText().toString().trim())
+                        sp.edit().putString("server", Cfg.normalize(etServer.getText().toString()))
                                 .putString("user", etUser.getText().toString().trim())
                                 .putString("pass", etPass.getText().toString())
                                 .remove("token").remove("userId").apply();
@@ -155,6 +157,10 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.92),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     class LibAdapter extends BaseAdapter {
