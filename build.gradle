@@ -1,8 +1,18 @@
 // 车机 Android 4.2.2 双 App（音乐 + Emby）
+// 仓库优先走阿里云镜像，Maven Central 偶发 429 限流时仍能构建
 buildscript {
-    repositories { google(); mavenCentral() }
+    repositories {
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
+        google(); mavenCentral()
+    }
     dependencies { classpath 'com.android.tools.build:gradle:7.4.2' }
 }
 allprojects {
-    repositories { google(); mavenCentral() }
+    repositories {
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        google(); mavenCentral()
+    }
 }
