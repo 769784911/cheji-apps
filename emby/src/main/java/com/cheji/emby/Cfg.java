@@ -88,27 +88,31 @@ final class Cfg {
     }
 
     static void upsert(Context c, JSONObject srv) {
-        JSONArray a = servers(c);
-        boolean found = false;
-        for (int i = 0; i < a.length(); i++) {
-            JSONObject o = a.optJSONObject(i);
-            if (o != null && o.optString("id").equals(srv.optString("id"))) {
-                a.put(i, srv);
-                found = true;
-                break;
+        try {
+            JSONArray a = servers(c);
+            boolean found = false;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o != null && o.optString("id").equals(srv.optString("id"))) {
+                    a.put(i, srv);
+                    found = true;
+                    break;
+                }
             }
-        }
-        if (!found) a.put(srv);
-        saveServers(c, a);
+            if (!found) a.put(srv);
+            saveServers(c, a);
+        } catch (Exception ignored) { }
     }
 
     static void removeServer(Context c, String id) {
-        JSONArray a = servers(c), b = new JSONArray();
-        for (int i = 0; i < a.length(); i++) {
-            JSONObject o = a.optJSONObject(i);
-            if (o != null && !o.optString("id").equals(id)) b.put(o);
-        }
-        saveServers(c, b);
+        try {
+            JSONArray a = servers(c), b = new JSONArray();
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o != null && !o.optString("id").equals(id)) b.put(o);
+            }
+            saveServers(c, b);
+        } catch (Exception ignored) { }
     }
 
     static String newId() {
