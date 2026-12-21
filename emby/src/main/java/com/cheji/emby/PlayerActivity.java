@@ -78,7 +78,7 @@ public class PlayerActivity extends Activity {
                         info = "直连 " + container + "/" + vcodec;
                     } else {
                         String psid = UUID.randomUUID().toString().replace("-", "");
-                        url = server + "/Videos/" + itemId + "/master.m3u8?MediaSourceId=" + msId
+                        url = server + "/Videos/" + itemId + "/main.m3u8?MediaSourceId=" + msId
                                 + "&DeviceId=cheji&PlaySessionId=" + psid
                                 + "&VideoCodec=h264&AudioCodec=aac&MaxStreamingBitrate=4000000"
                                 + "&MaxWidth=1280&MaxHeight=720&VideoBitrate=3000000&SegmentContainer=ts"
