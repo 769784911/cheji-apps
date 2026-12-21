@@ -24,7 +24,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 车机 Emby：列出 Emby 媒体库，进入后选片播放（老安卓走 HLS 转码 720p）。 */
+/** 车机 Emby：账号密码登录，列出当前用户的媒体库，进入后选片播放 */
 public class MainActivity extends Activity {
 
     ListView listView;
@@ -35,7 +35,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        sp = getSharedPreferences("cheji_emby", MODE_PRIVATE);
+        sp = Cfg.sp(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -48,17 +48,17 @@ public class MainActivity extends Activity {
         title.setText("车机 Emby");
         title.setTextSize(20f);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView btnUser = new TextView(this);
+        btnUser.setText(" 账号 ");
+        btnUser.setTextSize(16f);
+        btnUser.setPadding(16, 12, 16, 12);
         TextView btnRefresh = new TextView(this);
         btnRefresh.setText(" 刷新 ");
         btnRefresh.setTextSize(16f);
         btnRefresh.setPadding(16, 12, 16, 12);
-        TextView btnCfg = new TextView(this);
-        btnCfg.setText(" 设置 ");
-        btnCfg.setTextSize(16f);
-        btnCfg.setPadding(16, 12, 16, 12);
         header.addView(title);
+        header.addView(btnUser);
         header.addView(btnRefresh);
-        header.addView(btnCfg);
         root.addView(header);
 
         listView = new ListView(this);
@@ -73,7 +73,7 @@ public class MainActivity extends Activity {
                 JSONObject o = libs.get(position);
                 Intent it = new Intent(MainActivity.this, ListActivity.class);
                 it.putExtra("mode", "lib");
-                it.putExtra("parentId", o.optString("ItemId"));
+                it.putExtra("parentId", o.optString("Id"));
                 it.putExtra("title", o.optString("Name"));
                 it.putExtra("collType", o.optString("CollectionType"));
                 startActivity(it);
@@ -82,23 +82,29 @@ public class MainActivity extends Activity {
         btnRefresh.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { load(); }
         });
-        btnCfg.setOnClickListener(new View.OnClickListener() {
+        btnUser.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showSettings(); }
         });
+
+        if (Cfg.user(this).isEmpty()) showSettings();
         load();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (libs.isEmpty() && !Cfg.user(this).isEmpty()) load();
+    }
+
     void load() {
-        final String server = Cfg.server(this);
-        final String key = Cfg.key(this);
         new Thread(new Runnable() {
             @Override public void run() {
                 final List<JSONObject> out = new ArrayList<JSONObject>();
                 String err = null;
                 try {
-                    String body = Net.get(server + "/Library/VirtualFolders?api_key=" + key);
-                    JSONArray arr = new JSONArray(body);
-                    for (int i = 0; i < arr.length(); i++) out.add(arr.getJSONObject(i));
+                    String body = Cfg.get(MainActivity.this, "/Users/" + Cfg.userId(MainActivity.this) + "/Views");
+                    JSONArray arr = new JSONObject(body).optJSONArray("Items");
+                    if (arr != null) for (int i = 0; i < arr.length(); i++) out.add(arr.getJSONObject(i));
                 } catch (Exception e) {
                     err = e.getMessage() != null ? e.getMessage() : e.toString();
                 }
@@ -108,7 +114,10 @@ public class MainActivity extends Activity {
                         libs.clear();
                         libs.addAll(out);
                         adapter.notifyDataSetChanged();
-                        if (ferr != null) Toast.makeText(MainActivity.this, "连接 Emby 失败: " + ferr, Toast.LENGTH_LONG).show();
+                        if (ferr != null) {
+                            Toast.makeText(MainActivity.this, ferr, Toast.LENGTH_LONG).show();
+                            if (Cfg.user(MainActivity.this).isEmpty() || Cfg.token(MainActivity.this).isEmpty()) showSettings();
+                        }
                     }
                 });
             }
@@ -119,23 +128,28 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(24, 8, 24, 8);
+        TextView l0 = new TextView(this); l0.setText("Emby 服务器地址"); box.addView(l0);
         final EditText etServer = new EditText(this);
-        etServer.setHint("http://192.168.9.2:8096");
         etServer.setText(Cfg.server(this));
-        final EditText etKey = new EditText(this);
-        etKey.setHint("API Key");
-        etKey.setText(Cfg.key(this));
-        box.addView(new TextView(this) { { setText("服务器地址"); } });
         box.addView(etServer);
-        box.addView(new TextView(this) { { setText("API Key"); } });
-        box.addView(etKey);
+        TextView l1 = new TextView(this); l1.setText("Emby 用户名"); box.addView(l1);
+        final EditText etUser = new EditText(this);
+        etUser.setText(Cfg.user(this));
+        box.addView(etUser);
+        TextView l2 = new TextView(this); l2.setText("密码"); box.addView(l2);
+        final EditText etPass = new EditText(this);
+        etPass.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etPass.setText(Cfg.pass(this));
+        box.addView(etPass);
         new AlertDialog.Builder(this)
-                .setTitle("Emby 设置")
+                .setTitle("Emby 登录")
                 .setView(box)
-                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                .setPositiveButton("登录", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
                         sp.edit().putString("server", etServer.getText().toString().trim())
-                                .putString("key", etKey.getText().toString().trim()).apply();
+                                .putString("user", etUser.getText().toString().trim())
+                                .putString("pass", etPass.getText().toString())
+                                .remove("token").remove("userId").apply();
                         load();
                     }
                 })

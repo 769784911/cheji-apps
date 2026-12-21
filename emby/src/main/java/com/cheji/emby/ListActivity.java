@@ -36,7 +36,7 @@ public class ListActivity extends Activity {
     List<JSONObject> items = new ArrayList<JSONObject>();
     ItemAdapter adapter;
     String mode, parentId, title, collType;
-    String baseKeyQuery;
+    String tok = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -81,9 +81,6 @@ public class ListActivity extends Activity {
     }
 
     void load() {
-        final String server = Cfg.server(this);
-        final String key = Cfg.key(this);
-        baseKeyQuery = "&api_key=" + key;
         String include;
         String sort;
         String extraFields;
@@ -104,16 +101,16 @@ public class ListActivity extends Activity {
             sort = "SortName";
             extraFields = ",ProductionYear";
         }
-        final String url = server + "/Items?ParentId=" + parentId
+        final String path = "/Users/" + Cfg.userId(this) + "/Items?ParentId=" + parentId
                 + "&Recursive=true&IncludeItemTypes=" + include
-                + "&SortBy=" + sort + "&Limit=500&Fields=RunTimeTicks" + extraFields
-                + baseKeyQuery;
+                + "&SortBy=" + sort + "&Limit=500&Fields=RunTimeTicks" + extraFields;
         new Thread(new Runnable() {
             @Override public void run() {
                 final List<JSONObject> out = new ArrayList<JSONObject>();
                 String err = null;
                 try {
-                    String body = Net.get(url);
+                    String body = Cfg.get(ListActivity.this, path);
+                    tok = Cfg.token(ListActivity.this);
                     JSONArray arr = new JSONObject(body).optJSONArray("Items");
                     if (arr != null) for (int i = 0; i < arr.length(); i++) out.add(arr.getJSONObject(i));
                 } catch (Exception e) {
@@ -189,9 +186,11 @@ public class ListActivity extends Activity {
             ((TextView) row.findViewWithTag("t1")).setText(name);
             ((TextView) row.findViewWithTag("t2")).setText(sub);
             ImageView cover = (ImageView) row.findViewWithTag("cover");
-            String img = Cfg.server(ListActivity.this) + "/Items/" + o.optString("Id")
-                    + "/Images/Primary?maxHeight=240&api_key=" + Cfg.key(ListActivity.this);
-            ImgLoader.load(img, cover);
+            if (!tok.isEmpty()) {
+                String img = Cfg.server(ListActivity.this) + "/Items/" + o.optString("Id")
+                        + "/Images/Primary?maxHeight=240&api_key=" + tok;
+                ImgLoader.load(img, cover);
+            }
             return row;
         }
     }

@@ -47,12 +47,12 @@ public class PlayerActivity extends Activity {
                 Gravity.TOP | Gravity.START));
         setContentView(root);
 
-        final String server = Cfg.server(this), key = Cfg.key(this);
+        final String server = Cfg.server(this);
         new Thread(new Runnable() {
             @Override public void run() {
                 String err = null, url = null, info = null;
                 try {
-                    String json = Net.get(server + "/Items/" + itemId + "/PlaybackInfo?api_key=" + key);
+                    String json = Cfg.get(PlayerActivity.this, "/Items/" + itemId + "/PlaybackInfo");
                     JSONObject o = new JSONObject(json);
                     JSONArray ms = o.optJSONArray("MediaSources");
                     String msId = "", container = "", vcodec = "", acodec = "";
@@ -73,8 +73,9 @@ public class PlayerActivity extends Activity {
                     boolean direct = "h264".equals(vcodec)
                             && ("mp4".equals(container) || "mov".equals(container) || "ts".equals(container))
                             && (acodec.isEmpty() || "aac".equals(acodec) || "mp3".equals(acodec));
+                    String tok = Cfg.token(PlayerActivity.this);
                     if (direct) {
-                        url = server + "/Videos/" + itemId + "/stream." + container + "?static=true&MediaSourceId=" + msId + "&api_key=" + key;
+                        url = server + "/Videos/" + itemId + "/stream." + container + "?static=true&MediaSourceId=" + msId + "&api_key=" + tok;
                         info = "直连 " + container + "/" + vcodec;
                     } else {
                         String psid = UUID.randomUUID().toString().replace("-", "");
@@ -82,7 +83,7 @@ public class PlayerActivity extends Activity {
                                 + "&DeviceId=cheji&PlaySessionId=" + psid
                                 + "&VideoCodec=h264&AudioCodec=aac&MaxStreamingBitrate=4000000"
                                 + "&MaxWidth=1280&MaxHeight=720&VideoBitrate=3000000&SegmentContainer=ts"
-                                + "&api_key=" + key;
+                                + "&api_key=" + tok;
                         info = "转码 720p（" + container + "/" + vcodec + "）";
                     }
                 } catch (Exception e) {

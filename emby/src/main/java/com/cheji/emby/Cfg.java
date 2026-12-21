@@ -3,19 +3,99 @@ package com.cheji.emby;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+/** 配置 + 账号密码登录 Emby（拿 AccessToken） */
 final class Cfg {
     static final String DEF_SERVER = "http://192.168.9.2:8096";
-    static final String DEF_KEY = "efd6ccb161db4f18b468754df8baf55d";
+    static final String AUTH_HDR =
+            "MediaBrowser Client=\"cheji\", Device=\"car\", DeviceId=\"cheji-emby\", Version=\"1.0.0\"";
+
+    static SharedPreferences sp(Context c) {
+        return c.getSharedPreferences("cheji_emby", Context.MODE_PRIVATE);
+    }
 
     static String server(Context c) {
-        SharedPreferences sp = c.getSharedPreferences("cheji_emby", Context.MODE_PRIVATE);
-        String s = sp.getString("server", DEF_SERVER);
+        String s = sp(c).getString("server", DEF_SERVER);
         while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
         return s;
     }
 
-    static String key(Context c) {
-        SharedPreferences sp = c.getSharedPreferences("cheji_emby", Context.MODE_PRIVATE);
-        return sp.getString("key", DEF_KEY);
+    static String user(Context c) { return sp(c).getString("user", ""); }
+    static String pass(Context c) { return sp(c).getString("pass", ""); }
+    static String token(Context c) { return sp(c).getString("token", ""); }
+    static String userId(Context c) { return sp(c).getString("userId", ""); }
+    static String key(Context c) { return token(c); } // 兼容旧调用
+
+    static void clearToken(Context c) {
+        sp(c).edit().remove("token").remove("userId").apply();
+    }
+
+    /** 账号密码登录，成功保存 token/userId */
+    static String login(Context c) throws Exception {
+        String srv = server(c);
+        String u = user(c), p = pass(c);
+        if (u.isEmpty()) throw new Exception("请先在设置里填写账号密码");
+        String body = new JSONObject().put("Username", u).put("Pw", p).toString();
+        HttpURLConnection conn = (HttpURLConnection) new URL(srv + "/Users/AuthenticateByName").openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(15000);
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("X-Emby-Authorization", AUTH_HDR);
+        OutputStream os = conn.getOutputStream();
+        os.write(body.getBytes("UTF-8"));
+        os.close();
+        int code = conn.getResponseCode();
+        InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        if (in != null) {
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+        }
+        conn.disconnect();
+        String resp = new String(bo.toByteArray(), "UTF-8");
+        if (code == 401) throw new Exception("账号或密码错误");
+        if (code >= 400) throw new Exception("登录失败 HTTP " + code);
+        JSONObject o = new JSONObject(resp);
+        String tok = o.optString("AccessToken");
+        String uid = "";
+        JSONObject uo = o.optJSONObject("User");
+        if (uo != null) uid = uo.optString("Id");
+        if (tok.isEmpty()) throw new Exception("登录响应没有 token");
+        sp(c).edit().putString("token", tok).putString("userId", uid).apply();
+        return tok;
+    }
+
+    static String ensureToken(Context c) throws Exception {
+        String t = token(c);
+        if (!t.isEmpty() && !userId(c).isEmpty()) return t;
+        return login(c);
+    }
+
+    /** 带 token 的 GET；401 时自动重登一次 */
+    static String get(Context c, String pathWithQuery) throws Exception {
+        String tok = ensureToken(c);
+        String sep = pathWithQuery.contains("?") ? "&" : "?";
+        try {
+            return Net.get(server(c) + pathWithQuery + sep + "api_key=" + tok);
+        } catch (Exception e) {
+            String m = String.valueOf(e.getMessage());
+            if (m.contains("401") || m.contains("403")) {
+                clearToken(c);
+                tok = ensureToken(c);
+                return Net.get(server(c) + pathWithQuery + sep + "api_key=" + tok);
+            }
+            throw e;
+        }
     }
 }
