@@ -1,0 +1,8 @@
+// 车机 Android 4.2.2 双 App（音乐 + Emby）
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies { classpath 'com.android.tools.build:gradle:7.4.2' }
+}
+allprojects {
+    repositories { google(); mavenCentral() }
+}
