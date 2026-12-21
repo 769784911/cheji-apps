@@ -35,3 +35,8 @@ JDK 17 · Gradle 7.6.4 · AGP 7.4.2 · compileSdk 33 / buildTools 33.0.2 · minS
 
 - Emby 播放依赖 NAS 的 Emby 转码（4 核 CPU，软件转码 4K HEVC 较吃力，能直连的 H264 会直连）
 - 音乐源是 musicgo 的本地曲库（NAS 上 `/vol1/1000/docker/musicgo/data/downloads`）
+
+## v1.3 UI（仿海报墙 App）
+- 首页：影视服务器卡片墙（可添加多个 Emby 服务器，显示电影/剧集数量、最近使用时间；长按可改名/改密码/删除）
+- 点卡片进入海报墙首页：每个媒体库一行横向海报，带评分角标和年份，右上「查看全部 ›」进海报网格
+- 点剧集海报 → 分集列表；点电影 → 直接播放（HLS 转码/直连逻辑不变）

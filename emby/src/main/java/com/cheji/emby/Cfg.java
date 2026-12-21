@@ -3,6 +3,7 @@ package com.cheji.emby;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -10,8 +11,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.UUID;
 
-/** 配置 + 账号密码登录 Emby（拿 AccessToken） */
+/** 多服务器配置 + Emby 账号密码登录 */
 final class Cfg {
     static final String DEF_SERVER = "http://192.168.9.2:8096";
     static final String AUTH_HDR =
@@ -21,7 +23,7 @@ final class Cfg {
         return c.getSharedPreferences("cheji_emby", Context.MODE_PRIVATE);
     }
 
-    /** 地址清洗：去空格/全角符号，缺 http:// 补上，缺端口补 8096，去掉末尾斜杠 */
+    /** 地址清洗：去空格/全角符号，缺 http:// 补上，缺端口补 8096 */
     static String normalize(String raw) {
         String s = raw == null ? "" : raw.trim();
         s = s.replace("\uff1a", ":").replace("\uff0e", ".").replace("\uff0f", "/").replace(" ", "");
@@ -30,7 +32,7 @@ final class Cfg {
         while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
         if (s.endsWith(":")) s = s.substring(0, s.length() - 1);
         try {
-            java.net.URL u = new java.net.URL(s);
+            URL u = new URL(s);
             if (u.getPort() == -1) {
                 String path = u.getPath() == null ? "" : u.getPath();
                 if (path.endsWith("/")) path = path.substring(0, path.length() - 1);
@@ -41,30 +43,138 @@ final class Cfg {
         return s;
     }
 
+    // ================= 多服务器存储 =================
+
+    static JSONArray servers(Context c) {
+        try {
+            return new JSONArray(sp(c).getString("servers", "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    static void saveServers(Context c, JSONArray arr) {
+        sp(c).edit().putString("servers", arr.toString()).apply();
+    }
+
+    static String activeId(Context c) {
+        return sp(c).getString("active_id", "");
+    }
+
+    static JSONObject active(Context c) {
+        JSONArray a = servers(c);
+        String id = activeId(c);
+        JSONObject first = null;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o == null) continue;
+            if (first == null) first = o;
+            if (o.optString("id").equals(id)) return o;
+        }
+        return first;
+    }
+
+    static void setActive(Context c, String id) {
+        sp(c).edit().putString("active_id", id).apply();
+    }
+
+    static JSONObject findById(Context c, String id) {
+        JSONArray a = servers(c);
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o != null && o.optString("id").equals(id)) return o;
+        }
+        return null;
+    }
+
+    static void upsert(Context c, JSONObject srv) {
+        JSONArray a = servers(c);
+        boolean found = false;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o != null && o.optString("id").equals(srv.optString("id"))) {
+                a.put(i, srv);
+                found = true;
+                break;
+            }
+        }
+        if (!found) a.put(srv);
+        saveServers(c, a);
+    }
+
+    static void removeServer(Context c, String id) {
+        JSONArray a = servers(c), b = new JSONArray();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o != null && !o.optString("id").equals(id)) b.put(o);
+        }
+        saveServers(c, b);
+    }
+
+    static String newId() {
+        return UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    }
+
+    /** 老版本(单服务器 key=server/user/pass/token/userId) 自动迁移成多服务器列表 */
+    static void migrate(Context c) {
+        if (servers(c).length() > 0) return;
+        SharedPreferences p = sp(c);
+        String u = p.getString("user", "");
+        if (u.isEmpty()) return;
+        try {
+            JSONObject s = new JSONObject();
+            s.put("id", newId());
+            String url = normalize(p.getString("server", DEF_SERVER));
+            s.put("name", url.replace("http://", "").replace("https://", ""));
+            s.put("url", url);
+            s.put("user", u);
+            s.put("pass", p.getString("pass", ""));
+            s.put("token", p.getString("token", ""));
+            s.put("userId", p.getString("userId", ""));
+            upsert(c, s);
+            setActive(c, s.optString("id"));
+        } catch (Exception ignored) { }
+    }
+
+    // ================= 当前激活服务器的访问器 =================
+
     static String server(Context c) {
-        return normalize(sp(c).getString("server", DEF_SERVER));
+        JSONObject s = active(c);
+        return normalize(s != null ? s.optString("url") : DEF_SERVER);
     }
 
-    static String user(Context c) { return sp(c).getString("user", ""); }
-    static String pass(Context c) { return sp(c).getString("pass", ""); }
-    static String token(Context c) { return sp(c).getString("token", ""); }
-    static String userId(Context c) { return sp(c).getString("userId", ""); }
-    static String key(Context c) { return token(c); } // 兼容旧调用
-
-    static void clearToken(Context c) {
-        sp(c).edit().remove("token").remove("userId").apply();
+    static String user(Context c) {
+        JSONObject s = active(c);
+        return s == null ? "" : s.optString("user");
     }
 
-    /** 账号密码登录，成功保存 token/userId */
-    static String login(Context c) throws Exception {
-        String srv = server(c);
-        String u = user(c), p = pass(c);
-        if (u.isEmpty()) throw new Exception("请先在设置里填写账号密码");
+    static String pass(Context c) {
+        JSONObject s = active(c);
+        return s == null ? "" : s.optString("pass");
+    }
+
+    static String token(Context c) {
+        JSONObject s = active(c);
+        return s == null ? "" : s.optString("token");
+    }
+
+    static String userId(Context c) {
+        JSONObject s = active(c);
+        return s == null ? "" : s.optString("userId");
+    }
+
+    // ================= 登录 =================
+
+    /** 账号密码登录，成功把 token/userId 写回 srv 并保存 */
+    static String login(Context c, JSONObject srv) throws Exception {
+        String srvUrl = normalize(srv.optString("url"));
+        String u = srv.optString("user"), p = srv.optString("pass");
+        if (u.isEmpty()) throw new Exception("请填用户名");
         String body = new JSONObject().put("Username", u).put("Pw", p).toString();
         HttpURLConnection conn;
         int code;
         try {
-            conn = (HttpURLConnection) new URL(srv + "/Users/AuthenticateByName").openConnection();
+            conn = (HttpURLConnection) new URL(srvUrl + "/Users/AuthenticateByName").openConnection();
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(15000);
             conn.setRequestMethod("POST");
@@ -76,7 +186,7 @@ final class Cfg {
             os.close();
             code = conn.getResponseCode();
         } catch (java.io.IOException e) {
-            throw new Exception("连不上 " + srv + "（检查地址、端口和WiFi）");
+            throw new Exception("连不上 " + srvUrl + "（检查地址、端口和WiFi）");
         }
         InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
         ByteArrayOutputStream bo = new ByteArrayOutputStream();
@@ -96,31 +206,58 @@ final class Cfg {
         JSONObject uo = o.optJSONObject("User");
         if (uo != null) uid = uo.optString("Id");
         if (tok.isEmpty()) throw new Exception("登录响应没有 token");
-        sp(c).edit().putString("token", tok).putString("userId", uid).apply();
+        srv.put("url", srvUrl);
+        srv.put("token", tok);
+        srv.put("userId", uid);
+        upsert(c, srv);
         return tok;
     }
 
     static String ensureToken(Context c) throws Exception {
-        String t = token(c);
-        if (!t.isEmpty() && !userId(c).isEmpty()) return t;
-        return login(c);
+        JSONObject s = active(c);
+        if (s == null) throw new Exception("还没有添加影视服务器");
+        String t = s.optString("token");
+        if (!t.isEmpty() && !s.optString("userId").isEmpty()) return t;
+        return login(c, s);
     }
 
-    /** 带 token 的 GET；401 时自动重登一次 */
+    /** 统计电影/剧集数量（直接对指定服务器，不依赖激活状态） */
+    static void fetchStats(Context c, JSONObject srv) {
+        try {
+            String base = normalize(srv.optString("url"));
+            String tok = srv.optString("token");
+            String uid = srv.optString("userId");
+            if (tok.isEmpty() || uid.isEmpty()) return;
+            String m = Net.get(base + "/Users/" + uid + "/Items?Recursive=true&IncludeItemTypes=Movie&Limit=1&api_key=" + tok);
+            srv.put("movies", new JSONObject(m).optInt("TotalRecordCount", 0));
+            String s = Net.get(base + "/Users/" + uid + "/Items?Recursive=true&IncludeItemTypes=Series&Limit=1&api_key=" + tok);
+            srv.put("series", new JSONObject(s).optInt("TotalRecordCount", 0));
+            srv.put("ts", System.currentTimeMillis());
+            upsert(c, srv);
+        } catch (Exception ignored) { }
+    }
+
+    /** 带 token 的 GET；401 时用账号密码重登一次 */
     static String get(Context c, String pathWithQuery) throws Exception {
+        JSONObject s = active(c);
+        if (s == null) throw new Exception("还没有添加影视服务器");
         String tok = ensureToken(c);
+        String base = normalize(s.optString("url"));
         String sep = pathWithQuery.contains("?") ? "&" : "?";
         try {
-            return Net.get(server(c) + pathWithQuery + sep + "api_key=" + tok);
+            return Net.get(base + pathWithQuery + sep + "api_key=" + tok);
         } catch (Exception e) {
             String m = String.valueOf(e.getMessage());
             if (m.contains("401") || m.contains("403")) {
-                clearToken(c);
-                tok = ensureToken(c);
-                return Net.get(server(c) + pathWithQuery + sep + "api_key=" + tok);
+                JSONObject s2 = findById(c, s.optString("id"));
+                if (s2 == null) s2 = s;
+                s2.put("token", "");
+                upsert(c, s2);
+                tok = login(c, s2);
+                return Net.get(base + pathWithQuery + sep + "api_key=" + tok);
             }
             if (e instanceof java.io.IOException) {
-                throw new Exception("连不上 " + server(c) + "（检查地址、端口和WiFi）");
+                throw new Exception("连不上 " + base + "（检查地址、端口和WiFi）");
             }
             throw e;
         }
