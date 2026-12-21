@@ -27,7 +27,7 @@ import java.util.List;
 /** 媒体库海报墙(网格) / 剧集分集列表 */
 public class ListActivity extends Activity {
 
-    String mode, parentId, title, collType;
+    String mode, parentId, title, collType, query;
     String tok = "";
     List<JSONObject> items = new ArrayList<JSONObject>();
     BaseAdapter adapter;
@@ -46,6 +46,7 @@ public class ListActivity extends Activity {
         parentId = getIntent().getStringExtra("parentId");
         title = getIntent().getStringExtra("title");
         collType = getIntent().getStringExtra("collType");
+        query = getIntent().getStringExtra("query");
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -149,9 +150,18 @@ public class ListActivity extends Activity {
             sort = "SortName";
             extraFields = ",ProductionYear,CommunityRating";
         }
-        final String path = "/Users/" + Cfg.userId(this) + "/Items?ParentId=" + parentId
-                + "&Recursive=true&IncludeItemTypes=" + include
-                + "&SortBy=" + sort + "&Limit=1000&Fields=RunTimeTicks" + extraFields;
+        final String path;
+        if ("search".equals(mode)) {
+            String enc = "";
+            try { enc = java.net.URLEncoder.encode(query == null ? "" : query, "UTF-8"); } catch (Exception ignored) { }
+            path = "/Users/" + Cfg.userId(this) + "/Items?SearchTerm=" + enc
+                    + "&Recursive=true&IncludeItemTypes=Movie,Series&Limit=100"
+                    + "&Fields=ProductionYear,CommunityRating,RunTimeTicks";
+        } else {
+            path = "/Users/" + Cfg.userId(this) + "/Items?ParentId=" + parentId
+                    + "&Recursive=true&IncludeItemTypes=" + include
+                    + "&SortBy=" + sort + "&Limit=1000&Fields=RunTimeTicks" + extraFields;
+        }
         new Thread(new Runnable() {
             @Override public void run() {
                 final List<JSONObject> out = new ArrayList<JSONObject>();

@@ -18,9 +18,6 @@
             </intent-filter>
         </activity>
         <activity
-            android:name=".HomeActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden" />
-        <activity
             android:name=".ListActivity"
             android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity
